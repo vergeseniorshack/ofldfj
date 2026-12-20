@@ -1,0 +1,17 @@
+#!/bin/sh -e
+
+#
+# git-replace-index -- non-incremental `git-update-index`
+#
+# Intended usage: `git ls-files --stage | FILTER | git replace-index --index-info`
+#
+
+: ${GIT_DIR:="$(git rev-parse --git-dir)"}
+: ${GIT_INDEX_FILE:="$GIT_DIR/index"}
+
+GIT_INDEX_NEW="$GIT_INDEX_FILE.new"
+GIT_INDEX_FILE="$GIT_INDEX_NEW" git update-index "$@"
+rm -f "$GIT_INDEX_FILE"
+if [ -e "$GIT_INDEX_NEW" ]; then
+	mv "$GIT_INDEX_NEW" "$GIT_INDEX_FILE"
+fi

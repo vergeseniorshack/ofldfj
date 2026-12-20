@@ -1,0 +1,9 @@
+#!/bin/sh
+#
+# Status output if running on terminal
+#
+if [[ -t 2 ]]; then
+	exec /usr/bin/pv -ctebar "$@"
+else
+	exec /usr/bin/pv "$@"
+fi

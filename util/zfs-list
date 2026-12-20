@@ -1,0 +1,115 @@
+#!/bin/bash
+
+set -eo pipefail
+shopt -s lastpipe
+shopt -s extglob
+
+ARGV0="${0##*/}"
+ARGS=()
+COLUMNS=()
+VERBOSITY=1
+COLOR=0
+PAGING=0
+NO_ZREPL=0
+SKIP=()
+
+case "$ARGV0" in
+zfs-listq)  VERBOSITY=0 ;;
+zfs-list)   VERBOSITY=1 ;;
+zfs-listv)  VERBOSITY=2 ;;
+zfs-listvv) VERBOSITY=3 ;;
+esac
+
+while (( $# )); do
+	case "$1" in
+	-c|--color) COLOR=1; shift ;;
+	-P|--pager) PAGING=1; shift ;;
+	-o) COLUMNS+=("$2"); shift 2;;
+	-o=*) COLUMNS+=("${1#-o=}"); shift 1;;
+	-o*) COLUMNS+=("${1#-o}"); shift 1;;
+	# HACK, all of this needs to be converted to proper getopt, but then we will lose passthrough wrapper property
+	-+(v)) (( VERBOSITY += (${#1} - 1) )); shift 1;;
+	-+(q)) (( VERBOSITY -= (${#1} - 1) )); shift 1;;
+	-Z|--no-zrepl) SKIP+=('@zrepl'); shift 1;;
+	-X|--exclude) SKIP+=("$2"); shift 2;;
+	-X=*|--exclude=*) SKIP+=("${1#-*=}"); shift 1;;
+	-X*) SKIP+=("${1#-X}"); shift 1;;
+	*) ARGS+=("$1"); shift 1;;
+	esac
+done
+
+(( VERBOSITY <= 3 )) || VERBOSITY=3
+(( VERBOSITY >= 0 )) || VERBOSITY=0
+
+COLUMNS_PRE=(
+	"name,volsize,volblocksize,recordsize,lused,used,lrefer,refer,usedds,usedsnap,compressratio,avail"
+)
+COLUMNS_PRE_REDUCED=(
+	"name,used,refer"
+)
+COLUMNS_PRE_EXTRA=(
+	"compression,dedup,sync"
+)
+COLUMNS_POST=(
+	"canmount"
+)
+COLUMNS_POST_REDUCED=(
+)
+
+case "$VERBOSITY" in
+0) COLUMNS_PRE=( "${COLUMNS_PRE_REDUCED[@]}" ); COLUMNS_POST=( "${COLUMNS_POST_REDUCED[@]}" ) ;;
+1) ;;  # for now, plain is identical to verbose
+2) ;;
+3) COLUMNS_PRE+=( "${COLUMNS_PRE_EXTRA[@]}" ) ;;
+esac
+
+COLUMNS=(
+	"${COLUMNS_PRE[@]}"
+	"${COLUMNS[@]}"
+	"${COLUMNS_POST[@]}"
+	"mountpoint"
+)
+
+IFS=','
+ZFS_LIST_CMD=(
+	zfs list -o "${COLUMNS[*]}" "${ARGS[@]}"
+)
+unset IFS
+
+# IFS=','
+# exec zfs list -o "${COLUMNS[*]}" "${ARGS[@]}"
+
+RG_CMD=()
+if [[ ${SKIP+set} ]]; then
+	RG_CMD=(
+		rg -v
+	)
+	for s in "${SKIP[@]}"; do
+		RG_CMD+=(
+			-e "$s"
+		)
+	done
+fi
+
+BAT_CMD=()
+if [[ $COLOR == 1 || -t 1 ]] \
+&& command -v bat &>/dev/null \
+&& bat --list-languages | grep -q -w zfs-list; then
+	BAT_CMD=(
+		bat --language zfs-list --plain --color=always --paging="$( (( PAGING )) && echo always || echo never )"
+	)
+fi
+
+# We need to construct a pipeline with multiple optional stages.
+# To avoid combinatorial explosion, build it piecewise for eval, using @Q for safe escaping.
+#
+# Use `exec` on each stage in an effort to not leave extra shells hanging around.
+
+CMD="exec ${ZFS_LIST_CMD[*]@Q}"
+if [[ ${RG_CMD+set} ]]; then
+	CMD+=" | exec ${RG_CMD[*]@Q}"
+fi
+if [[ ${BAT_CMD+set} ]]; then
+	CMD+=" | exec ${BAT_CMD[*]@Q}"
+fi
+eval "$CMD"

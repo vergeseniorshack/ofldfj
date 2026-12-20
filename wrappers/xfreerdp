@@ -1,0 +1,134 @@
+#!/bin/bash
+
+set -eo pipefail
+shopt -s lastpipe
+
+SCRIPT_NAME="${0##*/}"
+case "$SCRIPT_NAME" in
+sdlfreerdp)
+	SCRIPT_NAME="sdl-freerdp3" ;&
+xfreerdp|wlfreerdp)
+	APP_NAME="/usr/bin/${SCRIPT_NAME}3" ;;
+*)
+	echo >&2 "$SCRIPT_NAME: unsupported"; exit 1 ;;
+esac
+
+OPTIONS=(
+	/size:2560x1440
+	/dynamic-resolution
+	/scale:140
+	/sound:sys:pulse
+	/floatbar:show:fullscreen
+	+auto-reconnect
+	/auto-reconnect-max-retries:0
+)
+
+OPTIONS_ENERGY_EFFICIENT=(
+	-aero
+	-themes
+	-wallpaper
+	-fonts
+	-window-drag
+	-menu-anims
+	/bpp:8
+	/cache:codec:rfx,bitmap:on,glyph:on,offscreen:on
+	/network:lan
+
+	/gfx:avc420:off,avc444:off,rfx:on,progressive:on
+	/rfx-mode:video
+	/gdi:hw
+)
+
+OPTIONS_BEST=(
+	/network:lan
+
+	# AVC420 is preferred to AVC444, so don't
+	/gfx:avc420:off,avc444:on,rfx:on,progressive:on
+	/rfx-mode:video
+	/gdi:hw
+)
+
+OPTIONS_FASTEST=(
+	-aero
+	-themes
+	-wallpaper
+	-fonts
+	-window-drag
+	-menu-anims
+	/bpp:8
+	+compression
+	/compression-level:2
+	#/codec-cache:rfx  # freerdp 2.x
+	#+bitmap-cache  # freerdp 2.x
+	#+glyph-cache  # freerdp 2.x
+	#+offscreen-cache  # freerdp 2.x
+	/cache:codec:rfx,bitmap:on,glyph:on,offscreen:on  # freerdp 3.0
+	/network:modem
+
+	# AVC420 is preferred to AVC444, so don't
+	/gfx:avc420:off,avc444:on,rfx:on,progressive:on
+	/rfx-mode:video
+	/gdi:hw
+
+	#/rfx # RemoteFxCodec
+	#/gfx:rfx # RemoteFxCodec
+	#/gfx:progressive # GfxProgressive
+	#/gfx:avc420 # GfxH264
+	#/gfx:avc444 # GfxAVC444
+	#+gfx-progressive # == /gfx:progressive
+	#-gfx-thin-client # == /gfx:thin-client, implies /gfx:small-cache
+	#-gfx-small-cache # == /gfx:small-cache
+)
+
+ARGS=()
+for arg; do
+	# replace some args
+	case "$arg" in
+	/best)
+		ARGS+=( "${OPTIONS_BEST[@]}" ) ;;
+	/fast|/fastest|/worst)
+		ARGS+=( "${OPTIONS_FASTEST[@]}" ) ;;
+	/power|/laptop)
+		ARGS+=( "${OPTIONS_ENERGY_EFFICIENT[@]}" ) ;;
+	*)
+		ARGS+=( "$arg" ) ;;
+	esac
+	case "$arg" in
+	/v:*) ARG_HOST="${arg#"/v:"}" ;;
+	/u:*) ARG_USER="${arg#"/u:"}" ;;
+	/p:*) ARG_PASS_SET=1 ;;
+	esac
+	# augment some args
+	case "$arg" in
+	/u:Administrator)
+		ARGS+=( /admin )
+		ARG_NO_NLA=1
+		;;
+	/u:intelfx|/u:intelfx@intelfx.name)
+		ARGS+=( /admin )
+		ARG_NO_NLA=1
+		;;
+	-decorations)
+		ARGS+=( /floatbar:show:always )
+		;;
+	esac
+done
+
+if [[ ! $ARG_PASS_SET && $ARG_HOST && $ARG_USER ]]; then
+	if [[ -e ~/.password-store/misc/rdp/$ARG_HOST/$ARG_USER.gpg ]]; then
+		ARG_PASS_COMMAND=(pass "misc/rdp/$ARG_HOST/$ARG_USER")
+	fi
+fi
+
+if [[ $ARG_PASS_SET ]]; then
+	:
+elif [[ $ARG_PASS_COMMAND ]]; then
+	exec < <(set -x; exec "${ARG_PASS_COMMAND[@]}")
+	ARGS+=( /auth-pkg-list:'ntlm,!kerberos' /d: /from-stdin:force )
+elif [[ $ARG_NO_NLA ]]; then
+	# ARGS+=( -sec-nla ) # xfreerdp 2.10
+	ARGS+=( /sec:nla:off /d: /p: ) # xfreerdp 3.0
+fi
+
+set -x
+exec "$APP_NAME" "${OPTIONS[@]}" "${ARGS[@]}"

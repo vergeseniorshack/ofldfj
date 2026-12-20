@@ -1,0 +1,9 @@
+#!/bin/bash -e
+
+#
+# git-gc-now -- `git gc` and remove junk
+#
+
+git \
+	-c gc.pruneExpire=now \
+	gc --prune=now "$@"

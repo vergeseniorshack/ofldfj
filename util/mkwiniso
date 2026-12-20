@@ -1,0 +1,85 @@
+#!/bin/bash
+
+set -eo pipefail
+shopt -s lastpipe
+
+# shellcheck source=../lib/lib.sh
+. lib.sh
+
+_usage() {
+	cat <<EOF
+Usage: mkwiniso <path to source directory> [path to output ISO]
+EOF
+}
+
+if (( $# == 3 )); then
+	SOURCE_DIR="$1"
+	DEST_FILE="$2"
+	ISO_LABEL="$3"
+elif (( $# == 2 )); then
+	SOURCE_DIR="$1"
+	DEST_FILE="$2"
+	unset ISO_LABEL
+elif (( $# == 1 )); then
+	SOURCE_DIR="$1"
+	unset DEST_FILE
+	unset ISO_LABEL
+else
+	usage "Expected 1 or 2 arguments, $# given"
+fi
+
+SOURCE_DIR_ABS="$(realpath --strip "$SOURCE_DIR")"
+if ! [[ ${DEST_FILE+set} ]]; then
+	DEST_FILE="$SOURCE_DIR_ABS.iso"
+fi
+if ! [[ ${ISO_LABEL+set} ]]; then
+	ISO_LABEL="${SOURCE_DIR_ABS##*/}"
+fi
+
+DEST_FILE_ABS="$(realpath --strip "$DEST_FILE")"
+DEST_FILE_DIR="${DEST_FILE_ABS%/*}"
+
+[[ -d "$SOURCE_DIR" ]] || usage "Bad source directory: $SOURCE_DIR"
+[[ ! -d "$DEST_FILE" ]] || usage "Bad destination file: $DEST_FILE"
+[[ -d "$DEST_FILE_DIR" && -w "$DEST_FILE_DIR" ]] || usage "Destination file directory is not a writable directory: $DEST_FILE"
+
+log "Source dir: $SOURCE_DIR"
+log "Target ISO: $DEST_FILE"
+log "Target ISO label: $ISO_LABEL"
+
+mkisofs_args=(
+	-sysid ''
+	-volset-size 1
+	-volset-seqno 1
+)
+if [[ $ISO_LABEL ]]; then
+	mkisofs_args+=(
+		-V "$ISO_LABEL"
+		-volset "$ISO_LABEL"
+	)
+fi
+
+find_ipath() (
+	local where="$1" what=("${@:2}")
+	local arg find_args=()
+	cd "$where"
+	for arg in "${what[@]}"; do
+		find_args+=( -ipath "./$arg" -or )
+	done
+	unset find_args[-1]
+	find \( "${find_args[@]}" \) -printf '%P\n' | head -n1
+)
+
+exec mkisofs \
+	"${mkisofs_args[@]}" \
+	-no-emul-boot \
+	-eltorito-boot "$(find_ipath "$SOURCE_DIR_ABS" boot/etfsboot.com)" \
+	-boot-load-seg 0 \
+	-eltorito-alt-boot \
+	-eltorito-platform efi \
+	-no-emul-boot \
+	-eltorito-boot "$(find_ipath "$SOURCE_DIR_ABS" efi/microsoft/boot/efisys.bin boot/efisys_prompt.bin)" \
+	-iso-level 4 \
+	-udf \
+	-output "$DEST_FILE_ABS" \
+	"${SOURCE_DIR_ABS}/"

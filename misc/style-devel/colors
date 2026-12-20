@@ -1,0 +1,117 @@
+#!/bin/bash
+# Source: http://crunchbang.org/forums/viewtopic.php?pid=137566#p137566
+
+set -eo pipefail
+shopt -s lastpipe
+
+# shellcheck source=../lib/lib.sh
+. lib.sh
+
+_usage() {
+	cat <<-EOF
+Usage: $0 [-X|--xrdb [XRDB-ARGS...]]
+E.g.:
+       $0 --xrdb                       (runs \`xrdb -query\`)
+       $0 -X ~/.Xresources -DKEY=VALUE (runs \`xrdb -n ~/.Xresources -DKEY=VALUE\`)
+EOF
+}
+
+declare -A _args=(
+	['-h|--help']="ARG_USAGE"
+	['-X|--xrdb']="ARG_XRDB"
+	['--']="ARGS"
+	[getopt]="+"
+)
+
+parse_args _args "$@" || usage "Invalid arguments"
+
+if [[ $ARG_USAGE ]]; then
+	usage
+fi
+
+if [[ $ARG_XRDB ]]; then
+	if (( ${#ARGS[@]} ))
+	then xrdb=( -n "${ARGS[@]}" )
+	else xrdb=( -query )
+	fi
+	xrdb "${xrdb[@]}" \
+	| sed -n 's/.*color\([0-9]\)/\1/p' \
+	| sort -nu \
+	| cut -f2 \
+	| readarray -t colors
+fi
+
+if ! [[ ${colors+set} ]]; then
+	colors=(
+		# black
+		[0]=base02
+		# red
+		[1]=red
+		# green
+		[2]=green
+		# yellow
+		[3]=yellow
+		# blue
+		[4]=blue
+		# magenta
+		[5]=magenta
+		# cyan
+		[6]=cyan
+		# white
+		[7]=base2
+		# brightblack
+		[8]=base03
+		# brightred
+		[9]=orange
+		# brightgreen
+		[10]=base01
+		# brightyellow
+		[11]=base00
+		# brightblue
+		[12]=base0
+		# brightmagenta
+		[13]=violet
+		# brightcyan
+		[14]=base1
+		# brightwhite
+		[15]=base3
+	)
+fi
+
+echo -e "\e[1;37m
+     BLK        RED        GRN        YEL        BLU        MAG        CYN        WHT
+────────────────────────────────────────────────────────────────────────────────────────
+\e[0m"
+
+ncol() {
+	echo "${colors[$1]-"color$1"}"
+}
+nbold() {
+	if [[ ${colors[$1]+set} ]]; then
+		echo "${colors[$1]}"
+		#local name="${colors[$1]}"
+		#if [[ $name == base[0-9][0-9] ]]; then
+		#	echo "B[${name/base/ba}]"
+		#elif [[ $name == base[0-9] ]]; then
+		#	echo "B[${name/base/bas}]"
+		#else
+		#	echo "B[${name:0:4}]"
+		#fi
+	else
+		echo "bold$1"
+	fi
+}
+
+for i in {0..7}; do echo -en "\e[$((30+i))m █ $(printf "%7s" "$(ncol $i)") \e[0m"; done; echo
+for i in {8..15}; do echo -en "\e[$((90+i-8))m █ $(printf "%7s" "$(ncol $i)") \e[0m"; done; echo
+
+echo -e "\e[1;37m
+────────────────────────────────────────────────────────────────────────────────────────
+\e[0m"
+
+for i in {0..7}; do echo -en "\e[1;$((30+i))m █ $(printf "%7s" "$(nbold $i)") \e[0m"; done; echo
+for i in {8..15}; do echo -en "\e[1;$((90+i-8))m █ $(printf "%7s" "$(nbold $i)") \e[0m"; done; echo
+
+echo -e "\e[1;37m
+   BOLDBLK    BOLDRED    BOLDGRN    BOLDYEL    BOLDBLU    BOLDMAG    BOLDCYN    BOLDWHT
+────────────────────────────────────────────────────────────────────────────────────────\e[0m"

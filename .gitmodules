@@ -1,0 +1,26 @@
+[submodule "git/git-branch-tools"]
+	path = git/git-branch-tools
+	url = https://github.com/whot/git-branch-tools
+[submodule "git/git-fixup"]
+	path = git/git-fixup
+	url = https://github.com/keis/git-fixup
+[submodule "lib"]
+	path = lib
+	url = https://github.com/intelfx/lib
+[submodule "git/git-autofixup"]
+	path = git/git-autofixup
+	url = https://github.com/intelfx/git-autofixup
+[submodule "misc/gitlab-cloner"]
+	path = misc/gitlab-cloner
+	url = https://github.com/intelfx/gitlab-cloner
+	# defunct upstream url:
+	# url = https://gitlab.com/mtcs.io/gitlab-cloner
+[submodule "ext/sysz"]
+	path = ext/sysz
+	url = https://github.com/joehillen/sysz
+[submodule "ext/btrfs-tools"]
+	path = ext/btrfs-tools
+	url = https://github.com/intelfx/btrfs-tools
+[submodule "ext/resolve-march-native/pkg"]
+	path = ext/resolve-march-native/pkg
+	url = https://github.com/hartwork/resolve-march-native

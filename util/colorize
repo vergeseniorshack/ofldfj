@@ -1,0 +1,303 @@
+#!/bin/bash
+
+set -eo pipefail
+shopt -s lastpipe
+
+log() {
+	echo ":: $*" >&2
+}
+
+err() {
+	echo "E: $*" >&2
+}
+
+die() {
+	err "$@"
+	exit 1
+}
+
+trace() {
+	echo "-> ${*@Q}" >&2
+	"$@"
+}
+
+config_path="$(systemd-path user-configuration)"
+
+function has() {
+	local arg
+	for arg; do
+		if [[ $arg == */* ]]
+		then [[ -e $arg ]] || return
+		else command -v "$arg" &>/dev/null || return
+		fi
+	done
+	return 0
+}
+
+function has-either() {
+	local arg
+	for arg; do
+		if [[ $arg == */* ]]
+		then [[ -e $arg ]] && return ||:
+		else command -v "$arg" &>/dev/null && return ||:
+		fi
+	done
+	return 1
+}
+
+# $1: whether to enable dark (1 or 0)
+function adjust_gtk3() {
+	local gtk3_theme=( Adwaita Adwaita-dark ) #( Arc Arc-Dark )
+	#local shell_theme=( Adwaita Adwaita ) #( Arc Arc-Dark )
+	local color_scheme=( prefer-light prefer-dark )
+	local icon_theme=( 'Papirus-Light' 'Papirus-Dark' )
+
+	trace gsettings set org.gnome.desktop.interface color-scheme "${color_scheme[$1]}"
+	trace gsettings set org.gnome.desktop.interface gtk-theme "${gtk3_theme[$1]}"
+	[[ ! ${shell_theme+set} ]] || \
+		trace gsettings set org.gnome.shell.extensions.user-theme name "${shell_theme[$1]}"
+	[[ ! ${icon_theme+set} ]] || \
+		trace gsettings set org.gnome.desktop.interface icon-theme "${icon_theme[$1]}"
+
+	# TODO: investigate why some applications pick up configuration from dconf, but some are only affected by this flag
+	# XXX: applications which require `gtk-application-prefer-dark-theme=1` in config
+	#      only accept it when dconf `gtk-theme=Adwaita` in dconf
+	# XXX: original issue is solved by installing extra/gnome-themes-extra and extra/xdg-desktop-portal-gtk)
+	#      (with that installed, apps pick up configuration from dconf via the portal)
+	#      but the question still remains
+	# trace sed -r "s|(gtk-application-prefer-dark-theme)=.*|\1=${gtk3_prefer_dark[$1]}|" \
+	# 	-i "/home/intelfx/.config/gtk-3.0/settings.ini"
+}
+
+# $1: whether to enable dark (1 or 0)
+function adjust_gedit() {
+	local scheme=( solarized-light solarized-dark )
+
+	has gedit || return 0
+
+	trace gsettings set org.gnome.gedit.preferences.editor scheme "${scheme[$1]}" || return 0
+}
+
+# $1: whether to enable dark (1 or 0)
+function adjust_terminal() {
+	local profiles_default=( 4b05dbdf-11e8-4f29-b788-7016ec6b6de9
+	                         b739b980-6bbc-4e0c-9dda-313ad61029ff )
+
+	has gnome-terminal || return 0
+
+	# set defaults for new windows
+	trace dconf write /org/gnome/terminal/legacy/profiles:/default "'${profiles_default[$1]}'" || return 0
+
+	# XXX: `busctl --auto-start=false tree` appears to not work (i. e. still try to activate the target service),
+	# so check availability of org.gnome.Terminal by hand
+	trace busctl --user --acquired --no-pager --no-legend \
+		| grep -qw org.gnome.Terminal \
+	|| return 0
+
+	# reconfigure existing windows
+	local o objects=()
+	trace busctl --auto-start=false --list --user tree org.gnome.Terminal \
+		| grep '^/org/gnome/Terminal/window/' \
+		| readarray -t objects \
+	|| return 0
+
+	for o in "${objects[@]}"; do
+		trace busctl --auto-start=false -j --user call org.gnome.Terminal "$o" org.gtk.Actions Activate "sava{sv}" "profile" "1" "s" "${profiles_default[$1]}" "0" || true
+	done
+}
+
+function adjust_alacritty() {
+	local theme_imports=(
+		alacritty.colors-light.yml
+		alacritty.colors-dark.yml
+	)
+	local theme_import_pattern='\<alacritty\.colors-[[:alnum:]]+\.yml\>'
+	local alacritty_conf="$config_path/alacritty/alacritty.yml"
+
+	has \
+		alacritty \
+		"$alacritty_conf" \
+	|| return 0
+
+	trace sed -r -e "s|$theme_import_pattern|${theme_imports[$1]}|" -i "$alacritty_conf"
+}
+
+# $1: whether to enable dark (1 or 0)
+function adjust_builder() {
+	local style_variant=( default default ) #( light dark )
+	local style_scheme_name=( solarized-light solarized-dark )
+
+	has gnome-builder || return 0
+
+	trace gsettings set org.gnome.builder style-variant "${style_variant[$1]}"
+	trace gsettings set org.gnome.builder.editor style-scheme-name "${style_scheme_name[$1]}"
+}
+
+# $1: whether to enable dark (1 or 0)
+function adjust_kde() {
+	local kdeglobals_variant=(
+		kdeglobals-light
+		kdeglobals-dark
+	)
+	local icon_theme=( breeze breeze-dark )
+	local kdeglobals_conf="$config_path/kdeglobals"
+	local qt5ct_conf="$config_path/qt5ct/qt5ct.conf"
+
+	has \
+		"$kdeglobals_conf" \
+		"$qt5ct_conf" \
+	|| return 0
+
+	# Configure Breeze
+	trace cp -a "$(dirname "$kdeglobals_conf")/${kdeglobals_variant[$1]}" "$kdeglobals_conf"
+	if has kbuildsycoca5; then
+		trace kbuildsycoca5
+	fi
+
+	# Configure qt5ct
+	trace sed -re "s|^icon_theme=.*|icon_theme=${icon_theme[$1]}|" -i "$qt5ct_conf"
+}
+
+# $1: whether to enable dark (1 or 0)
+function adjust_kate() {
+	local schema=( "Solarized (light)" "Solarized (dark)" )
+	local kateconf="$config_path/katepartrc"
+
+	has \
+		kate \
+		"$kateconf" \
+	|| return 0
+
+	trace sed -re "s|^Schema=.*|Schema=${schema[$1]}|" -i "$kateconf"
+}
+
+function adjust_delta() {
+	local flags=( "delta.dark" "delta.light" )
+	local gitconfig="$HOME/.gitconfig.private"
+
+	has delta || return 0
+
+	trace git config --file "$gitconfig"         "${flags[$((1 - $1))]}" true
+	trace git config --file "$gitconfig" --unset "${flags[$((    $1))]}" ||:
+}
+
+# $1: whether to enable dark (1 or 0)
+function adjust_ddterm() {
+	# Solarized ANSI palette: accent colors are identical in both themes;
+	# the 8 monotone base colors swap their hex values between light and dark.
+	# See ~/.Xresources-solarized for the mapping table.
+	local palette_0=(  # light: positions of monotones in the ANSI palette is inverted wrt. normal mapping
+		'#eee8d5'  # 0  black     base2
+		'#dc322f'  # 1  red
+		'#859900'  # 2  green
+		'#b58900'  # 3  yellow
+		'#268bd2'  # 4  blue
+		'#d33682'  # 5  magenta
+		'#2aa198'  # 6  cyan
+		'#073642'  # 7  white     base02
+		'#fdf6e3'  # 8  brblack   base3
+		'#cb4b16'  # 9  brred     orange
+		'#93a1a1'  # 10 brgreen   base1
+		'#839496'  # 11 bryellow  base0
+		'#657b83'  # 12 brblue    base00
+		'#6c71c4'  # 13 brmagenta violet
+		'#586e75'  # 14 brcyan    base01
+		'#002b36'  # 15 brwhite   base03
+	)
+	local palette_1=(  # dark
+		'#073642'  # 0  black     base02
+		'#dc322f'  # 1  red
+		'#859900'  # 2  green
+		'#b58900'  # 3  yellow
+		'#268bd2'  # 4  blue
+		'#d33682'  # 5  magenta
+		'#2aa198'  # 6  cyan
+		'#eee8d5'  # 7  white     base2
+		'#002b36'  # 8  brblack   base03
+		'#cb4b16'  # 9  brred     orange
+		'#586e75'  # 10 brgreen   base01
+		'#657b83'  # 11 bryellow  base00
+		'#839496'  # 12 brblue    base0
+		'#6c71c4'  # 13 brmagenta violet
+		'#93a1a1'  # 14 brcyan    base1
+		'#fdf6e3'  # 15 brwhite   base3
+	)
+	local bg=( '#fdf6e3' '#002b36' )
+	local fg=( '#657b83' '#839496' )
+	local dconf_path='/com/github/amezin/ddterm/'
+
+	# crude check: verify that ddterm is installed into any of the expected locations
+	has-either \
+		"$HOME/.local/share/gnome-shell/extensions/ddterm@amezin.github.com" \
+		/usr/share/gnome-shell/extensions/ddterm@amezin.github.com \
+	|| return 0
+
+	# differently-crude check: verify that ddterm configuration exists (i.e. ddterm did ever run)
+	dconf list "$dconf_path" | grep -q . \
+	|| return 0
+
+	# this is the correct check, but `gnome-extensions list` is extremely slow
+	#gnome-extensions list --enabled | grep -Fx "ddterm@amezin.github.com"
+
+	local -n palette="palette_$1"
+	local palette_gv
+	printf -v palette_gv "'%s', " "${palette[@]}"
+	palette_gv="[${palette_gv%, }]"
+
+	trace dconf load "${dconf_path}" <<EOF
+[/]
+background-color='${bg[$1]}'
+foreground-color='${fg[$1]}'
+palette=$palette_gv
+EOF
+}
+
+#function adjust_stext() {
+#	local stext_prefs="$config_path/sublime-text-3/Packages/User/Preferences.sublime-settings"
+#	local schema=(
+#		"Packages/Solarized Color Scheme/Solarized (light).sublime-color-scheme"
+#		"Packages/Solarized Color Scheme/Solarized (dark).sublime-color-scheme"
+#	)
+#	#local theme=( "Adaptive.sublime-theme" )
+#
+#	if [[ -e "$stext_prefs" ]]; then
+#		trace jq --arg schema "${schema[$1]}" '.color_scheme |= $schema' \
+#			<"$stext_prefs" \
+#			| sponge "$stext_prefs"
+#	fi
+#}
+
+#function adjust_smerge() {
+#	local smerge_prefs="$config_path/sublime-merge/Packages/User/Preferences.sublime-settings"
+#	local theme=( "Merge.sublime-theme" "Merge Dark.sublime-theme" )
+#
+#	if [[ -e "$smerge_prefs" ]]; then
+#		trace jq --arg theme "${theme[$1]}" '.theme |= $theme' \
+#			<"$smerge_prefs" \
+#			| sponge "$smerge_prefs"
+#	fi
+#}
+
+MODE=()
+while (( $# )); do
+	case "$1" in
+	dark|on|1) MODE=(1) ;;
+	light|off|0) MODE=(0) ;;
+	*) break 2 ;;
+	esac
+	shift
+done
+
+if ! [[ ${MODE+set} ]]; then
+	die "nothing to do"
+fi
+
+VERBS=( "$@" )
+
+if ! (( ${VERBS+set} )); then
+	compgen -A function | sed -nr 's|adjust_(.+)|\1|p' | readarray -t VERBS
+fi
+
+for arg in "${VERBS[@]}"; do
+	trace "adjust_$arg" "${MODE[@]}"
+done
